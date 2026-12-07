@@ -29,7 +29,7 @@ Two independent reasons, useful separately:
 
 ## Requirements
 
-- Pi with extension support (this package declares `pi.extensions`).
+- Oh My Pi with extension support (this package declares `omp.extensions`).
 - Mistral Vibe installed, so `vibe-acp` is on `PATH`
   (`uv tool install mistral-vibe` or the official installer). uv installs into
   `%USERPROFILE%\.local\bin` on Windows and does not edit your shell, so add
@@ -42,8 +42,8 @@ Two independent reasons, useful separately:
 ## Install
 
 ```bash
-pi install ./pi-extensions/pi-vibe-acp          # add to settings
-pi -e ./pi-extensions/pi-vibe-acp              # or try it for one invocation
+omp plugin install ./pi-extensions/pi-vibe-acp # add to settings
+omp -e ./pi-extensions/pi-vibe-acp             # or try it for one invocation
 ```
 
 ## Use
