@@ -8,9 +8,10 @@ import type {
   AssistantMessageEvent,
   Message,
   TranscriptContext,
-} from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+} from "./compat.js";
+import type { ExtensionAPI } from "./compat.js";
 import extension from "../extensions/index.js";
+import type { VibeProviderHandle } from "../extensions/lib/provider.js";
 import { modelFromDiscovery } from "../extensions/lib/provider-models.js";
 import {
   describeSessionDecision,
@@ -434,7 +435,7 @@ interface ExtensionHarness {
 async function startExtension(dir: string): Promise<ExtensionHarness> {
   const notifications: string[] = [];
   const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>();
-  let provider: { auth: { apiKey: { resolve: (args: unknown) => Promise<unknown> } }; streamSimple?: Function } | undefined;
+  let provider: VibeProviderHandle | undefined;
   let handler: ((args: string, ctx: unknown) => Promise<void>) | undefined;
 
   const host = {
@@ -442,7 +443,7 @@ async function startExtension(dir: string): Promise<ExtensionHarness> {
       hooks.set(name, fn);
       return () => undefined;
     }) as unknown as ExtensionAPI["on"],
-    registerProvider: ((value: typeof provider) => {
+    registerProvider: ((_name: string, value: typeof provider) => {
       provider = value;
     }) as unknown as ExtensionAPI["registerProvider"],
     registerTool: (() => undefined) as unknown as ExtensionAPI["registerTool"],
@@ -470,13 +471,11 @@ async function startExtension(dir: string): Promise<ExtensionHarness> {
   return {
     notifications,
     async useBinary(bin, env = {}) {
-      await provider!.auth.apiKey.resolve({
-        ctx: {
-          env: async (name: string) => (name === "VIBE_ACP_BIN" ? bin : env[name]),
-          fileExists: async () => false,
-        },
-        signal: new AbortController().signal,
-      });
+      for (const [name, value] of Object.entries(env)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      process.env.VIBE_ACP_BIN = bin;
     },
     async stream(messages) {
       const stream = provider!.streamSimple!(model, { messages } as TranscriptContext);

@@ -30,7 +30,7 @@ import {
   type ToolCall,
   type ToolResultMessage,
   type TranscriptContext,
-} from "@earendil-works/pi-ai";
+} from "./compat.js";
 import {
   createVibeProvider,
   VIBE_API_ID,
@@ -168,10 +168,7 @@ const provider = createVibeProvider({
 });
 
 try {
-  await provider.auth.apiKey!.resolve({
-    ctx: { env: async (name) => process.env[name], fileExists: async () => false },
-    signal: new AbortController().signal,
-  });
+  provider.setEnv(process.env);
 
   const levels = getSupportedThinkingLevels(model);
   const reasoning = levels.find((level) => level !== "off");
@@ -300,13 +297,7 @@ async function verifyNativeApproval(model: VibeModel, reasoning: ThinkingLevel |
     },
   });
   try {
-    await provider.auth.apiKey!.resolve({
-      ctx: {
-        env: async (name) => name === "PI_VIBE_ACP_CLIENT_TOOLS" ? "1" : process.env[name],
-        fileExists: async () => false,
-      },
-      signal: new AbortController().signal,
-    });
+    provider.setEnv({ ...process.env, PI_VIBE_ACP_CLIENT_TOOLS: "1" });
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const events = await collect(provider.streamSimple!(
       model,
@@ -340,10 +331,7 @@ async function verifyDelegation(model: VibeModel, reasoning: ThinkingLevel | und
     ui: { hasUI: () => false },
   });
   try {
-    await provider.auth.apiKey!.resolve({
-      ctx: { env: async (name) => process.env[name], fileExists: async () => false },
-      signal: new AbortController().signal,
-    });
+    provider.setEnv(process.env);
 
     const messages: Message[] = [
       systemWithTools(),

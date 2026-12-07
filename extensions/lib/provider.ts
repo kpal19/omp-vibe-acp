@@ -1,21 +1,14 @@
 import {
-  clampThinkingLevel,
   createAssistantMessageEventStream,
-  createProvider,
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
-  type AuthContext,
-  type Message,
+  type Effort,
   type Model,
-  type ModelThinkingLevel,
-  type Provider,
-  type ProviderEnv,
   type SimpleStreamOptions,
   type ToolCall,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
-import { estimateTokens } from "@earendil-works/pi-coding-agent";
+} from "@oh-my-pi/pi-ai";
+import type { ProviderConfig } from "@oh-my-pi/pi-coding-agent";
 import type { AcpClientCapabilities } from "./protocol.js";
 import {
   discoverVibeModels,
@@ -29,16 +22,43 @@ import {
 import { VibeSessionPool, type VibeProviderTurnResult } from "./provider-session.js";
 import { debugLog } from "./debug.js";
 import { formatDuration, previewText } from "./render.js";
-import { buildVibeSystemPrompt } from "./system-prompt.js";
+import { buildVibeSystemPrompt, type VibeMessage } from "./system-prompt.js";
+import { estimateTokens } from "./tokens.js";
 import { VIBE_PERMISSIONS, type VibePermission } from "./vibe.js";
 
-const PROVIDER_ENV_NAMES = [
-  "VIBE_ACP_BIN",
-  "PI_VIBE_ACP_CLIENT_NAME",
-  "PI_VIBE_ACP_MODE",
-  "PI_VIBE_ACP_PERMISSION",
-  "PI_VIBE_ACP_CLIENT_TOOLS",
-] as const;
+export type VibeStreamOptions = Omit<SimpleStreamOptions, "reasoning"> & {
+  reasoning?: Effort | "off" | (string & {});
+};
+
+export type VibeModelLike = Model<Api> | VibeModel;
+
+const THINKING_LEVEL_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function snapToAdvertisedLevel(model: VibeModelLike, requested: string): string | undefined {
+  const map = (model as VibeModel).thinkingLevelMap;
+  if (!map) return undefined;
+  const supported = THINKING_LEVEL_ORDER.filter((level) => typeof map[level] === "string");
+  if (supported.length === 0) return undefined;
+  const requestedIndex = THINKING_LEVEL_ORDER.indexOf(requested);
+  let snapped = supported[0];
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const level of supported) {
+    const distance = Math.abs(THINKING_LEVEL_ORDER.indexOf(level) - requestedIndex);
+    if (
+      distance < bestDistance ||
+      (distance === bestDistance && THINKING_LEVEL_ORDER.indexOf(level) > THINKING_LEVEL_ORDER.indexOf(snapped))
+    ) {
+      snapped = level;
+      bestDistance = distance;
+    }
+  }
+  return snapped;
+}
+
+export interface VibeContext {
+  messages: readonly VibeMessage[];
+  systemPrompt?: readonly string[];
+}
 
 export interface VibeProviderRuntimeSettings {
   mode?: string;
@@ -63,17 +83,8 @@ export interface CreateVibeProviderOptions {
   /** Extra args passed to the ACP binary (used by tests with fake-agent). */
   args?: string[];
   abortGraceMs?: number;
-}
-
-async function readProviderEnv(ctx: AuthContext): Promise<ProviderEnv | undefined> {
-  const env: ProviderEnv = {};
-  await Promise.all(
-    PROVIDER_ENV_NAMES.map(async (name) => {
-      const value = await ctx.env(name);
-      if (value !== undefined) env[name] = value;
-    }),
-  );
-  return Object.keys(env).length ? env : undefined;
+  /** Override for tests; defaults to the process environment. */
+  getEnv?: () => NodeJS.ProcessEnv;
 }
 
 function parsePermissionEnv(raw: string | undefined): VibePermission | undefined {
@@ -83,22 +94,24 @@ function parsePermissionEnv(raw: string | undefined): VibePermission | undefined
 }
 
 function resolveThinkingLevel(
-  model: Model<Api>,
-  options: SimpleStreamOptions | undefined,
+  model: VibeModelLike,
+  options: VibeStreamOptions | undefined,
 ): string | undefined {
   const reasoning = options?.reasoning;
   // No explicit level means Pi did not pick one: leave Vibe's own thinking
   // setting alone rather than overwriting a preference the user set in the CLI.
   if (!reasoning) return undefined;
-  const mapped = model.thinkingLevelMap?.[reasoning];
+  const thinkingLevelMap = (model as VibeModel).thinkingLevelMap;
+  const mapped = thinkingLevelMap?.[reasoning];
   if (typeof mapped === "string" && mapped) return mapped;
   // An explicit level this model does not offer used to send nothing, which
   // left Vibe at whatever `~/.vibe/config.toml` persisted — so asking for
   // "low" against a model that only has off/high ran at high. Snap to the
   // nearest level the model does offer, the same way Pi clamps levels for its
   // own providers, so the choice on screen is the choice that runs.
-  const snapped = clampThinkingLevel(model, reasoning as ModelThinkingLevel);
-  const snappedValue = model.thinkingLevelMap?.[snapped];
+  const snapped = snapToAdvertisedLevel(model, reasoning);
+  if (!snapped) return undefined;
+  const snappedValue = thinkingLevelMap?.[snapped];
   if (typeof snappedValue === "string" && snappedValue) return snappedValue;
   return undefined;
 }
@@ -111,7 +124,7 @@ function resolveThinkingLevel(
  * it here — rather than assuming a fixed toolset — is what keeps the agent from
  * delegating work this session has no tool for.
  */
-export function availableToolNames(messages: readonly Message[]): Set<string> {
+export function availableToolNames(messages: readonly VibeMessage[]): Set<string> {
   const names = new Set<string>();
   for (const message of messages) {
     if (message.role !== "system") continue;
@@ -129,7 +142,7 @@ export function availableToolNames(messages: readonly Message[]): Set<string> {
  * Writes and shell commands are the actions with side effects, so those become
  * Pi tool calls that Pi approves, logs, and renders like any other.
  */
-export function deriveCapabilities(messages: readonly Message[]): AcpClientCapabilities | undefined {
+export function deriveCapabilities(messages: readonly VibeMessage[]): AcpClientCapabilities | undefined {
   const names = availableToolNames(messages);
   const capabilities: AcpClientCapabilities = {
     fs: names.has("write") ? { writeTextFile: true } : undefined,
@@ -153,12 +166,13 @@ function emptyUsage(): AssistantMessage["usage"] {
 function applyTurnUsage(
   output: AssistantMessage,
   result: VibeProviderTurnResult,
-  messages: readonly Message[],
+  messages: readonly VibeMessage[],
 ): void {
   const replyEstimate = estimateTokens(output);
   const occupied = result.contextTokens ?? (result.cancelled
     ? 0
     : messages.reduce((sum, message) => sum + estimateTokens(message), replyEstimate));
+  debugLog("turn.usage", { contextTokens: result.contextTokens, replyEstimate, occupied });
   // Pi uses totalTokens for the meter and input + cacheRead for silent
   // overflow detection. Neither may carry Vibe's multi-call spend. ACP
   // reports only combined occupancy, so estimate the visible reply portion
@@ -169,19 +183,35 @@ function applyTurnUsage(
   output.usage.totalTokens = occupied;
 }
 
-export function createVibeProvider(deps: CreateVibeProviderOptions): Provider<typeof VIBE_API_ID> {
-  return createVibeRuntime(deps).provider;
+export type VibeStreamFn = (
+  model: VibeModelLike,
+  context: VibeContext,
+  options?: VibeStreamOptions,
+) => AssistantMessageEventStream;
+
+export interface VibeProviderHandle {
+  readonly config: ProviderConfig;
+  readonly streamSimple: VibeStreamFn;
+  setEnv(env: Record<string, string | undefined>): void;
+}
+
+export function createVibeProvider(deps: CreateVibeProviderOptions): VibeProviderHandle {
+  return createVibeRuntime(deps);
 }
 
 /** The provider plus the prewarm hook the extension host schedules. */
-export function createVibeRuntime(deps: CreateVibeProviderOptions): {
-  provider: Provider<typeof VIBE_API_ID>;
+export function createVibeRuntime(deps: CreateVibeProviderOptions): VibeProviderHandle & {
   prewarm: (model: Model<Api>) => Promise<void>;
 } {
-  let lastProviderEnv: ProviderEnv | undefined;
-  let discoveredIds: Set<string> | undefined;
+  let lastProviderEnv: NodeJS.ProcessEnv | undefined;
 
-  const mergedEnv = (): NodeJS.ProcessEnv => ({ ...process.env, ...lastProviderEnv });
+  const mergedEnv = (): NodeJS.ProcessEnv => ({
+    ...(deps.getEnv?.() ?? process.env),
+    ...lastProviderEnv,
+  });
+  const setEnv = (env: Record<string, string | undefined>): void => {
+    lastProviderEnv = env;
+  };
 
   /**
    * Everything a turn needs from settings, environment, and the model.
@@ -190,8 +220,8 @@ export function createVibeRuntime(deps: CreateVibeProviderOptions): {
    * negotiate a different contract from the one the first turn will ask for.
    */
   const resolveRuntime = (
-    model: Model<Api>,
-    options?: SimpleStreamOptions,
+    model: VibeModelLike,
+    options?: VibeStreamOptions,
   ): {
     env: NodeJS.ProcessEnv;
     hasUI: boolean;
@@ -247,9 +277,9 @@ export function createVibeRuntime(deps: CreateVibeProviderOptions): {
   const checkAvailable = deps.checkAvailable ?? isVibeAcpAvailable;
 
   function streamVibe(
-    model: Model<Api>,
-    context: TranscriptContext,
-    options?: SimpleStreamOptions,
+    model: VibeModelLike,
+    context: VibeContext,
+    options?: VibeStreamOptions,
   ): AssistantMessageEventStream {
     const stream = createAssistantMessageEventStream();
 
@@ -342,7 +372,10 @@ export function createVibeRuntime(deps: CreateVibeProviderOptions): {
           ...(capabilities?.fs?.writeTextFile ? ["write"] : []),
           ...(capabilities?.terminal ? ["bash"] : []),
         ];
-        const systemPrompt = buildVibeSystemPrompt(context.messages, { delegated });
+        const systemPrompt = buildVibeSystemPrompt(context.messages, {
+          delegated,
+          systemPrompt: context.systemPrompt,
+        });
 
         // Name the stage from the first moment: the run starts with a silent
         // handshake that costs seconds, and an empty status bar over a still
@@ -473,64 +506,33 @@ export function createVibeRuntime(deps: CreateVibeProviderOptions): {
     return stream;
   }
 
-  const provider = createProvider({
-    id: VIBE_PROVIDER_ID,
-    name: "Mistral Vibe (ACP)",
+  const provider: ProviderConfig = {
     baseUrl: VIBE_BASE_URL,
-    auth: {
-      apiKey: {
-        name: "Mistral Vibe CLI",
-        async check({ ctx }) {
-          const startedAt = Date.now();
-          lastProviderEnv = await readProviderEnv(ctx);
-          const env = mergedEnv();
-          const available = checkAvailable(env.VIBE_ACP_BIN, env);
-          debugLog("auth.check", { ms: Date.now() - startedAt, available });
-          if (!available) return undefined;
-          return {
-            type: "api_key",
-            source: "Mistral Vibe CLI",
-          };
-        },
-        async resolve({ ctx, signal }) {
-          signal.throwIfAborted();
-          const providerEnv = await readProviderEnv(ctx);
-          lastProviderEnv = providerEnv;
-          return {
-            auth: { apiKey: "external-process" },
-            env: providerEnv,
-            source: "Mistral Vibe CLI",
-          };
-        },
-      },
-    },
-    models: VIBE_FALLBACK_MODELS,
-    async fetchModels({ signal }) {
+    apiKey: "external-process",
+    api: VIBE_API_ID,
+    models: [...VIBE_FALLBACK_MODELS],
+    streamSimple: streamVibe,
+    async fetchDynamicModels() {
       const startedAt = Date.now();
       const env = mergedEnv();
-      const models: VibeModel[] = await discover({
-        cwd: deps.getCwd(),
-        command: env.VIBE_ACP_BIN,
-        args: deps.args,
-        env,
-        clientName: env.PI_VIBE_ACP_CLIENT_NAME ?? "pi",
-        signal,
-      });
-      if (models.length > 0) {
-        discoveredIds = new Set(models.map((model) => model.id));
+      if (!checkAvailable(env.VIBE_ACP_BIN, env)) return [];
+      try {
+        const models: VibeModel[] = await discover({
+          cwd: deps.getCwd(),
+          command: env.VIBE_ACP_BIN,
+          args: deps.args,
+          env,
+          clientName: env.PI_VIBE_ACP_CLIENT_NAME ?? "pi",
+        });
+        debugLog("models.fetched", { ms: Date.now() - startedAt, count: models.length });
+        return models;
+      } catch {
+        debugLog("models.failed", { ms: Date.now() - startedAt });
+        return [...VIBE_FALLBACK_MODELS];
       }
-      debugLog("models.fetched", { ms: Date.now() - startedAt, count: models.length });
-      return models;
     },
-    filterModels(models) {
-      return discoveredIds ? models.filter((model) => discoveredIds!.has(model.id)) : models;
-    },
-    api: {
-      stream: streamVibe,
-      streamSimple: streamVibe,
-    },
-  });
-  return { provider, prewarm };
+  };
+  return { config: provider, streamSimple: streamVibe, setEnv, prewarm };
 }
 
 export { VIBE_API_ID, VIBE_PROVIDER_ID };

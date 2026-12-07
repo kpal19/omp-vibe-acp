@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import type { VibeMessage as Message } from "./system-prompt.js";
 import { AcpAbortError, AcpClient, AcpTimeoutError, resolveCommand } from "./acp-client.js";
 import {
   planClientRequest,
@@ -1605,9 +1606,11 @@ export function renderColdPrompt(
     const historyLines = conversation.map((message) => {
       const label = message.role === "user"
         ? "User"
-        : message.role === "assistant"
-          ? "Assistant"
-          : `Tool (${message.toolName})`;
+        : message.role === "developer"
+          ? "Developer"
+          : message.role === "assistant"
+            ? "Assistant"
+            : `Tool (${message.toolName})`;
       return `${label}:\n${extractMessageText(message)}`;
     });
     sections.push(`<conversation>\n${historyLines.join("\n\n")}\n</conversation>`);
@@ -1626,9 +1629,11 @@ export function renderDeltaPrompt(messages: readonly Message[]): string {
   const lines = conversation.map((message) => {
     const label = message.role === "user"
       ? "User"
-      : message.role === "assistant"
-        ? "Assistant"
-        : `Tool (${message.toolName})`;
+      : message.role === "developer"
+        ? "Developer"
+        : message.role === "assistant"
+          ? "Assistant"
+          : `Tool (${message.toolName})`;
     return `${label}:\n${extractMessageText(message)}`;
   });
   return lines.join("\n\n") || "Continue.";
@@ -1643,7 +1648,7 @@ function extractMessageText(message: Message): string {
           .filter(Boolean)
           .join("\n");
   }
-  if (message.role === "user") {
+  if (message.role === "user" || message.role === "developer") {
     if (typeof message.content === "string") return message.content;
     return message.content
       .map((block) => (block.type === "text" ? block.text : "[image attached]"))

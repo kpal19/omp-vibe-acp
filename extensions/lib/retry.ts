@@ -1,4 +1,5 @@
-import { isRetryableAssistantError, type AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { isRetryableAssistantError } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-ai-shim";
 import { VIBE_API_ID, VIBE_PROVIDER_ID } from "./provider-models.js";
 
 /**

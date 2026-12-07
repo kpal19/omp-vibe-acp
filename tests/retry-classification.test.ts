@@ -7,13 +7,11 @@ import {
   isRetryableAssistantError,
   type AssistantMessage,
   type AssistantMessageEvent,
-  type AuthContext,
   type Message,
-  type Model,
   type TranscriptContext,
-} from "@earendil-works/pi-ai";
+} from "./compat.js";
 import { AcpAbortError, AcpError, AcpTimeoutError } from "../extensions/lib/acp-client.js";
-import { createVibeProvider, VIBE_API_ID } from "../extensions/lib/provider.js";
+import { createVibeProvider, type VibeModelLike } from "../extensions/lib/provider.js";
 import { modelFromDiscovery } from "../extensions/lib/provider-models.js";
 import { VibeSessionPool } from "../extensions/lib/provider-session.js";
 import { explainTurnError, VibeAcpError } from "../extensions/lib/vibe.js";
@@ -61,13 +59,10 @@ function userMessage(text: string): Message {
   return { role: "user", content: text, timestamp: Date.now() };
 }
 
-function fakeModel(id = "fake-one"): Model<typeof VIBE_API_ID> {
+function fakeModel(id = "fake-one"): VibeModelLike {
   return modelFromDiscovery({ id, name: `Fake (${id})`, thinkingLevels: ["off", "low", "high"] });
 }
 
-function authCtx(vars: Record<string, string | undefined> = {}): AuthContext {
-  return { env: async (name) => vars[name], fileExists: async () => false };
-}
 
 function transcript(messages: Message[]): TranscriptContext {
   return { messages } as TranscriptContext;
@@ -103,8 +98,8 @@ const TRANSPORT_FAILURES = [
 const BEFORE_DISPATCH: Array<{ name: string; error: Error; retried: boolean }> = [
   // A crash reads as a plain failure, so Pi leaves the retry to the user.
   { name: "agent crash", error: TRANSPORT_FAILURES[0]!, retried: false },
-  // Pi's own classifier reads a bare socket code as transient.
-  { name: "broken pipe", error: TRANSPORT_FAILURES[1]!, retried: true },
+  // OMP's classifier does not read a bare EPIPE as transient.
+  { name: "broken pipe", error: TRANSPORT_FAILURES[1]!, retried: false },
   { name: "oversized frame", error: TRANSPORT_FAILURES[2]!, retried: false },
   { name: "closed connection", error: TRANSPORT_FAILURES[3]!, retried: false },
   {
@@ -208,9 +203,9 @@ test("a dispatched failure keeps a final cause and replaces a retryable one", ()
   assert.match(crash.message, /agent exited before answering/);
   assert.equal(piWouldRetry(crash.message), false);
 
-  // "EPIPE" is a word Pi retries, so it is dropped rather than forwarded.
+  // OMP does not retry a bare EPIPE, so it stays as the final cause.
   const pipe = explainTurnError(TRANSPORT_FAILURES[1]!, 0, { dispatched: true });
-  assert.doesNotMatch(pipe.message, /EPIPE/);
+  assert.match(pipe.message, /EPIPE/);
   assert.equal(piWouldRetry(pipe.message), false);
 
   // An inactivity timeout keeps its silence report without its retry hint.
@@ -233,10 +228,7 @@ test("a post-dispatch drop with zero updates reaches Pi as final and is not repl
     getSettings: () => ({ permission: "deny" }),
     args: [FAKE_AGENT, "--behavior", "exit-mid", "--report", reportPath],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   try {
     const events = await collectEvents(
@@ -276,10 +268,7 @@ test("a post-dispatch drop after output or agent tool activity is final", withTe
       getSettings: () => ({ permission: "deny" }),
       args: [FAKE_AGENT, "--behavior", behavior, "--report", reportPath],
     });
-    await provider.auth.apiKey!.resolve({
-      ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-      signal: new AbortController().signal,
-    });
+    provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
     try {
       const events = await collectEvents(
@@ -340,10 +329,7 @@ test("an agent-rejected prompt is final", withTempDir(async (dir) => {
     getSettings: () => ({ permission: "deny" }),
     args: [FAKE_AGENT, "--behavior", "prompt-error"],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   try {
     const events = await collectEvents(
@@ -380,10 +366,7 @@ test("a warm session that fails after output is dropped, not resumed", withTempD
       spawnLog,
     ],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = fakeModel();
   const firstTurn: Message[] = [userMessage("First question")];

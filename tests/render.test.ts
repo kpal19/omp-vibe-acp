@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "./compat.js";
 import extension from "../extensions/index.js";
 import {
   formatDuration,
@@ -11,14 +11,24 @@ import {
   type VibeToolDetails,
 } from "../extensions/lib/render.js";
 
+function isRows(value: unknown): value is { render(width: number): readonly string[] } {
+  return (
+    value !== null &&
+    value !== undefined &&
+    typeof value === "object" &&
+    "render" in value &&
+    typeof value.render === "function"
+  );
+}
+
 test("renders the Pi error flag and diagnostic when tool details are missing", () => {
   type Renderer = NonNullable<Parameters<ExtensionAPI["registerTool"]>[0]["renderResult"]>;
   let render: Renderer | undefined;
   let registeredProviderId: string | undefined;
   const host: Pick<ExtensionAPI, "on" | "registerProvider" | "registerTool" | "registerCommand"> = {
     on: (() => () => undefined) as ExtensionAPI["on"],
-    registerProvider: ((provider: { id?: string } | string) => {
-      registeredProviderId = typeof provider === "string" ? provider : provider.id;
+    registerProvider: ((name: string) => {
+      registeredProviderId = name;
     }) as ExtensionAPI["registerProvider"],
     registerTool: (definition) => { render = definition.renderResult as Renderer | undefined; },
     registerCommand: () => undefined,
@@ -26,13 +36,18 @@ test("renders the Pi error flag and diagnostic when tool details are missing", (
   extension(host as ExtensionAPI);
   assert.equal(registeredProviderId, "vibe");
   assert.ok(render);
-  const theme = { fg: (_color: string, value: string) => value } as Theme;
-  const output = render(
-    { content: [{ type: "text", text: "vibe-acp is not installed" }], details: undefined },
+  const theme = { fg: (_color: string, value: string) => value } as Parameters<Renderer>[2];
+  const node = render(
+    {
+      content: [{ type: "text", text: "vibe-acp is not installed" }],
+      details: undefined,
+      isError: true,
+    },
     { expanded: false, isPartial: false },
     theme,
-    { isError: true } as Parameters<typeof render>[3],
-  ).render(80).map((line) => line.trimEnd());
+  );
+  assert.ok(isRows(node));
+  const output = node.render(80).map((line) => line.trimEnd());
   assert.deepEqual(output, ["✗ failed", "vibe-acp is not installed"]);
 });
 
@@ -129,6 +144,6 @@ test("registers the lifecycle hooks that keep a warm agent from lingering", () =
   // Without these, a selected `vibe/*` model pays its handshake inside the first
   // turn, and a warm agent survives a switch to another provider.
   assert.ok(registered.includes("session_start"));
-  assert.ok(registered.includes("model_select"));
+  assert.ok(registered.includes("before_agent_start"));
   assert.ok(registered.includes("session_shutdown"));
 });

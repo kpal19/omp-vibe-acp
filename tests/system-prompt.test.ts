@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Message, SystemMessage } from "@earendil-works/pi-ai";
+import type { Message, SystemMessage } from "./compat.js";
 import { buildVibeSystemPrompt } from "../extensions/lib/system-prompt.js";
 
 function system(

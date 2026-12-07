@@ -1,8 +1,6 @@
 import { resolve } from "node:path";
-import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
-import { Text } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
+import type { ExtensionAPI, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
+import { Type } from "@oh-my-pi/omptype/typebox";
 import {
   createVibeRuntime,
   VIBE_PROVIDER_ID,
@@ -32,6 +30,13 @@ import {
 const DEFAULT_TIMEOUT_SECONDS = 900;
 const VIBE_MODES = ["ask", "accept-edits", "smart-approve", "auto-approve"] as const;
 
+function stringEnum<T extends string>(values: readonly T[], options: { description?: string }) {
+  return Type.Union(
+    values.map((value) => Type.Literal(value)),
+    options,
+  );
+}
+
 const vibeParameters = Type.Object({
   prompt: Type.String({
     description:
@@ -57,7 +62,7 @@ const vibeParameters = Type.Object({
     Type.String({ description: "Reasoning level: off, low, medium, high, xhigh, or max." }),
   ),
   permission: Type.Optional(
-    StringEnum(VIBE_PERMISSIONS, {
+    stringEnum(VIBE_PERMISSIONS, {
       description:
         "How to answer Vibe's tool-permission requests: approve (default, no dialog), " +
         "ask (one dialog per action pattern, needs a UI), or deny. " +
@@ -110,7 +115,7 @@ export default function (pi: ExtensionAPI) {
    * moves that cost out of the first prompt. Failures are silent: a warm agent
    * is an optimization.
    */
-  const { provider, prewarm: prewarmModel } = createVibeRuntime(providerDeps);
+  const { config: provider, prewarm: prewarmModel } = createVibeRuntime(providerDeps);
   const prewarm = (model: Parameters<typeof prewarmModel>[0] | undefined): void => {
     if (!model) return;
     // Escape hatch for measuring and for agents that dislike a warm process.
@@ -126,14 +131,14 @@ export default function (pi: ExtensionAPI) {
     prewarm(ctx.model);
   });
 
-  pi.on("model_select", async (event) => {
-    if (event.model?.provider !== VIBE_PROVIDER_ID) {
+  pi.on("before_agent_start", async (_event, ctx) => {
+    if (ctx.model?.provider !== VIBE_PROVIDER_ID) {
       // Switched away from Vibe: a warm agent is 160-280 MB and nothing is going
       // to prompt it, so close it rather than hold it for the rest of the session.
       await pool.reset();
       return;
     }
-    prewarm(event.model);
+    prewarm(ctx.model);
   });
 
   pi.on("session_shutdown", async () => {
@@ -145,7 +150,7 @@ export default function (pi: ExtensionAPI) {
     await flushVibeTeardowns();
   });
 
-  pi.registerProvider(provider);
+  pi.registerProvider(VIBE_PROVIDER_ID, provider);
 
   pi.registerTool({
     name: "vibe",
@@ -153,17 +158,12 @@ export default function (pi: ExtensionAPI) {
     description:
       "Delegate a self-contained coding task to Mistral Vibe's own agent over ACP (vibe-acp). " +
       "Vibe runs its own tool loop in the given directory and this returns its final message plus token counts. " +
-      "Model usage is Vibe's, not this session's.",
-    promptSnippet:
-      "Hand a self-contained task to Mistral Vibe's agent (ACP), which runs in its own tool loop",
-    promptGuidelines: [
-      "Use vibe when the user asks for Mistral Vibe specifically, or when a task should run in Vibe's own agent loop instead of this session's tools.",
-      "Give vibe a self-contained prompt: it cannot see this conversation, and it edits the working tree itself.",
-      "Permission only governs requests sent to Pi, not actions Vibe approves itself. Approve is the default; use permission \"ask\" when the user wants a dialog per action pattern, and do not assume deny is a read-only sandbox.",
+      "Model usage is Vibe's, not this session's.\n\n" +
+      "Use vibe when the user asks for Mistral Vibe specifically, or when a task should run in Vibe's own agent loop instead of this session's tools. " +
+      "Give vibe a self-contained prompt: it cannot see this conversation, and it edits the working tree itself. " +
+      "Permission only governs requests sent to Pi, not actions Vibe approves itself. Approve is the default; use permission \"ask\" when the user wants a dialog per action pattern, and do not assume deny is a read-only sandbox. " +
       "Read vibe's token counts from its details, not as this session's usage; those tokens are billed to Vibe.",
-    ],
     parameters: vibeParameters,
-    executionMode: "sequential",
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const input = params as VibeParams;
@@ -251,32 +251,31 @@ export default function (pi: ExtensionAPI) {
       };
     },
 
-    renderCall(args, theme) {
+    renderCall(args, _options, theme) {
       const input = args as VibeParams;
       let line = theme.fg("toolTitle", theme.bold("vibe "));
       line += theme.fg("dim", previewText(input.prompt ?? "", 64));
       if (input.cwd) line += theme.fg("muted", ` in ${input.cwd}`);
       const hints = [input.model, input.mode, input.permission].filter(Boolean);
       if (hints.length) line += theme.fg("muted", ` (${hints.join(", ")})`);
-      return new Text(line, 0, 0);
+      return { render: () => [line] };
     },
 
-    renderResult(result, { expanded, isPartial }, theme, context) {
+    renderResult(result, { expanded, isPartial }, theme) {
       const details = result.details as VibeToolDetails | undefined;
       if (isPartial) {
-        const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
         const lines = [theme.fg("warning", statusSummary(details, true))];
         // Expanded, show the reasoning as it arrives: that is the only sign of
         // life during a long think, and it is what `thoughts` was counting.
         const reasoning = expanded ? previewText(details?.thinking ?? "", 600) : "";
         if (reasoning) lines.push(theme.fg("dim", `  ${reasoning}`));
-        text.setText(lines.join("\n"));
-        return text;
+        return { render: () => lines };
       }
 
+      const isError = result.isError === true;
       const lines: string[] = [];
-      const status = context.isError ? "failed" : statusSummary(details, false);
-      lines.push(theme.fg(context.isError ? "error" : "success", `${context.isError ? "✗" : "✓"} ${status}`));
+      const status = isError ? "failed" : statusSummary(details, false);
+      lines.push(theme.fg(isError ? "error" : "success", `${isError ? "✗" : "✓"} ${status}`));
 
       if (details?.toolCalls.length) {
         const shown = expanded ? details.toolCalls : details.toolCalls.slice(0, 3);
@@ -286,7 +285,7 @@ export default function (pi: ExtensionAPI) {
         }
       }
 
-      const text = context.isError
+      const text = isError
         ? stripAnsi(result.content.map((item) => item.type === "text" ? item.text : "").filter(Boolean).join("\n"))
         : details?.text ?? "";
       if (expanded && details?.thinking) {
@@ -302,7 +301,7 @@ export default function (pi: ExtensionAPI) {
       if (details?.truncated) lines.push(theme.fg("warning", "(output truncated at 60k characters)"));
       if (details?.cancelled) lines.push(theme.fg("warning", "(cancelled)"));
 
-      return new Text(lines.join("\n"), 0, 0);
+      return { render: () => lines };
     },
   });
 

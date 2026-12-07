@@ -6,13 +6,11 @@ import test from "node:test";
 import {
   getSupportedThinkingLevels,
   type AssistantMessageEvent,
-  type AuthContext,
   type Message,
-  type Model,
   type TranscriptContext,
-} from "@earendil-works/pi-ai";
-import { calculateContextTokens, estimateTokens } from "@earendil-works/pi-coding-agent";
-import { createVibeProvider, VIBE_API_ID, VIBE_PROVIDER_ID } from "../extensions/lib/provider.js";
+} from "./compat.js";
+import { calculateContextTokens, estimateTokens } from "./compat.js";
+import { createVibeProvider, VIBE_API_ID, VIBE_PROVIDER_ID, type VibeModelLike } from "../extensions/lib/provider.js";
 import {
   buildThinkingLevelMap,
   discoverVibeModels,
@@ -48,7 +46,7 @@ function systemMessage(text: string): Message {
   return { role: "system", content: text, timestamp: Date.now() };
 }
 
-function fakeModel(id = "fake-one"): Model<typeof VIBE_API_ID> {
+function fakeModel(id = "fake-one"): VibeModelLike {
   return modelFromDiscovery({
     id,
     name: `Fake (${id})`,
@@ -56,12 +54,6 @@ function fakeModel(id = "fake-one"): Model<typeof VIBE_API_ID> {
   });
 }
 
-function authCtx(vars: Record<string, string | undefined> = {}): AuthContext {
-  return {
-    env: async (name) => vars[name],
-    fileExists: async () => false,
-  };
-}
 
 function transcript(messages: Message[]): TranscriptContext {
   return { messages } as TranscriptContext;
@@ -233,10 +225,7 @@ for (const behavior of ["provider-context", "provider-no-context", "provider-est
         getSettings: () => ({ permission: "deny" }),
         args: [FAKE_AGENT, "--behavior", behavior],
       });
-      await provider.auth.apiKey!.resolve({
-        ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-        signal: new AbortController().signal,
-      });
+      provider.setEnv({ VIBE_ACP_BIN: process.execPath });
       const estimateFits = behavior === "provider-estimated-fit";
       const messages = [userMessage(estimateFits ? "x".repeat(800) : "A tiny prompt")];
       const events = await collectEvents(provider.streamSimple!(fakeModel(), transcript(messages)));
@@ -279,10 +268,7 @@ test("provider streams thinking, text, status, and reuses warm session with delt
   });
 
   // Resolve provider env so VIBE_ACP_BIN points to node.
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = fakeModel("fake-one");
   const turn1Messages: Message[] = [systemMessage("Stay brief."), userMessage("First question")];
@@ -341,10 +327,7 @@ test("a trailing thought closes the reply block without duplicating it", withTem
     args: [FAKE_AGENT, "--behavior", "provider-think-after-answer"],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   try {
     const stream = provider.streamSimple!(fakeModel(), transcript([userMessage("Question")]), {
@@ -383,10 +366,7 @@ test("each step's reasoning sits above the text it belongs to, answer last", wit
     args: [FAKE_AGENT, "--behavior", "provider-narrate-between-steps"],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   try {
     const stream = provider.streamSimple!(fakeModel(), transcript([userMessage("Question")]), {
@@ -421,10 +401,7 @@ test("provider counts a per-turn prompt result without losing the session totals
     getSettings: () => ({ permission: "deny" }),
     args: [FAKE_AGENT, "--behavior", "provider-split-usage"],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = fakeModel("fake-one");
   try {
@@ -468,10 +445,7 @@ test("provider starts a fresh session when the transcript diverges", withTempDir
     args: [FAKE_AGENT, "--behavior", "provider-multi"],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = fakeModel("fake-one");
   const turn1Messages: Message[] = [systemMessage("Sys A"), userMessage("Turn 1")];
@@ -507,10 +481,7 @@ test("provider asks UI for permission when interactive and cancels cleanly on ab
     args: [FAKE_AGENT, "--report", reportPath],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = fakeModel("fake-one");
   const events = await collectEvents(
@@ -543,10 +514,7 @@ test("bridge opt-in does not bypass approval for Vibe-native tools", withTempDir
     },
     args: [FAKE_AGENT, "--report", reportPath],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath, PI_VIBE_ACP_CLIENT_TOOLS: "1" }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath, PI_VIBE_ACP_CLIENT_TOOLS: "1" });
 
   const system: Message = {
     role: "system",
@@ -584,10 +552,7 @@ test("default settings answer Vibe's requests with no dialog, like Pi's own tool
     args: [FAKE_AGENT, "--report", reportPath],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const events = await collectEvents(
     provider.streamSimple!(fakeModel("fake-one"), transcript([userMessage("Run ls")])),
@@ -610,10 +575,7 @@ test("provider aborts cleanly and drops the warm session", withTempDir(async (di
     abortGraceMs: 500,
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const controller = new AbortController();
   const model = fakeModel("fake-one");
@@ -647,10 +609,7 @@ test("provider restores the persisted model when the warm session closes", withT
     args: [FAKE_AGENT, "--report", reportPath],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   // fake-one is the agent's persisted model; ask for fake-two instead.
   const other = modelFromDiscovery({ id: "fake-two", name: "Fake two", thinkingLevels: ["off", "low", "high"] });
@@ -679,10 +638,7 @@ test("provider keeps the persisted model when the turn never changed it", withTe
     args: [FAKE_AGENT, "--report", reportPath],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const events = await collectEvents(
     provider.streamSimple!(fakeModel("fake-one"), transcript([userMessage("Stay put")])),
@@ -704,10 +660,7 @@ test("provider serializes concurrent turns so one ACP session never takes two pr
     args: [FAKE_AGENT, "--behavior", "provider-overlap", "--report", reportPath],
   });
 
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = fakeModel("fake-one");
   const [first, second] = await Promise.all([
@@ -735,11 +688,7 @@ test("provider auth check hides provider when vibe-acp is missing", async () => 
     checkAvailable: () => false,
   });
 
-  const status = await provider.auth.apiKey!.check!({
-    ctx: authCtx(),
-    signal: new AbortController().signal,
-  });
-  assert.equal(status, undefined);
+  assert.deepEqual(await provider.config.fetchDynamicModels!(undefined), []);
 });
 
 test("provider names the stage and turns silence into a visible status", withTempDir(async (dir) => {
@@ -757,10 +706,7 @@ test("provider names the stage and turns silence into a visible status", withTem
     },
     args: [FAKE_AGENT, "--behavior", "provider-multi", "--report", reportPath],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   // Reasoning is the first thing Vibe produces; before it there is only silence.
   await collectEvents(
@@ -1257,10 +1203,7 @@ test("an unsupported thinking level snaps to one the model offers", withTempDir(
     ui: { hasUI: () => false },
     args: [FAKE_AGENT, "--behavior", "provider-multi", "--report", reportPath],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   // The fake agent offers off/low/high, so "medium" is not a level it has. It
   // used to send nothing, which left Vibe at whatever config.toml persisted.
@@ -1304,10 +1247,7 @@ test("a level the model lacks snaps down or up instead of deferring to Vibe's co
       "high",
     ],
   });
-  await provider.auth.apiKey!.resolve({
-    ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-    signal: new AbortController().signal,
-  });
+  provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
   const model = modelFromDiscovery({
     id: "fake-one",
@@ -1404,10 +1344,7 @@ test("an idle warm session is reaped and restores the persisted model", withTemp
   });
 
   try {
-    await provider.auth.apiKey!.resolve({
-      ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-      signal: new AbortController().signal,
-    });
+    provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
     // fake-one is the agent's persisted model; ask for fake-two so closing the
     // worker has a persisted setting to put back.
@@ -1544,10 +1481,7 @@ test("a reaped worker finishes restoring its settings before a new turn opens on
   });
 
   try {
-    await provider.auth.apiKey!.resolve({
-      ctx: authCtx({ VIBE_ACP_BIN: process.execPath }),
-      signal: new AbortController().signal,
-    });
+    provider.setEnv({ VIBE_ACP_BIN: process.execPath });
 
     const other = modelFromDiscovery({ id: "fake-two", name: "Fake two", thinkingLevels: ["off", "low", "high"] });
     const events = await collectEvents(

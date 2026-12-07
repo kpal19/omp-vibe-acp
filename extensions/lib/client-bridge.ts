@@ -15,7 +15,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import type { JsonObject, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { JsonObject, ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { CLIENT_METHODS } from "./protocol.js";
 import type { DeferredClientRequest } from "./acp-client.js";
 

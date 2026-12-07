@@ -1,4 +1,19 @@
-import { contentText, getSystemMessageText, type Message, type SystemMessage } from "@earendil-works/pi-ai";
+import type { Message } from "@oh-my-pi/pi-ai";
+import {
+  contentText,
+  getSystemMessageText,
+} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-transcript";
+
+export interface VibeSystemMessage {
+  role: "system";
+  content: string | readonly { type: "text"; text: string }[];
+  sections?: Record<string, string | null>;
+  toolsAdded?: { name: string; description?: string; parameters: unknown }[];
+  toolsRemoved?: { name: string }[];
+  timestamp: number;
+}
+
+export type VibeMessage = Message | VibeSystemMessage;
 
 /**
  * Pi prompt sections that describe a harness Vibe is not running in.
@@ -51,14 +66,24 @@ function delegatedRuntimeNote(delegated: readonly string[]): string {
  * in. Everything else Pi contributes — AGENTS.md, skills, cwd, docs — still applies.
  */
 export function buildVibeSystemPrompt(
-  messages: readonly Message[],
-  options: { delegated?: readonly string[] } = {},
+  messages: readonly VibeMessage[],
+  options: { delegated?: readonly string[]; systemPrompt?: readonly string[] } = {},
 ): string {
   const note =
     options.delegated && options.delegated.length > 0
       ? delegatedRuntimeNote(options.delegated)
       : RUNTIME_NOTE;
-  const replayed = replaySystemMessages(messages);
+  const transcript: VibeMessage[] = options.systemPrompt?.length
+    ? [
+        {
+          role: "system",
+          content: options.systemPrompt.join("\n\n"),
+          timestamp: 0,
+        },
+        ...messages,
+      ]
+    : [...messages];
+  const replayed = replaySystemMessages(transcript);
   if (!replayed) return note;
 
   const sections = Object.fromEntries(
@@ -75,7 +100,7 @@ export function buildVibeSystemPrompt(
  * Replay every system message into one, as Pi does before a request: later `content`
  * is appended, `sections` are patched by name, and `null` removes one.
  */
-function replaySystemMessages(messages: readonly Message[]): SystemMessage | undefined {
+function replaySystemMessages(messages: readonly VibeMessage[]): VibeSystemMessage | undefined {
   const content: string[] = [];
   const sections = new Map<string, string | null>();
   let timestamp: number | undefined;

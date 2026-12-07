@@ -1,7 +1,9 @@
 import { accessSync, constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Model, ModelThinkingLevel, ThinkingLevelMap } from "@earendil-works/pi-ai";
+import type { Effort } from "@oh-my-pi/pi-ai";
+import { THINKING_EFFORTS } from "@oh-my-pi/pi-ai";
+import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { AcpClient, resolveCommand } from "./acp-client.js";
 import { supportsSessionClose, type AcpConfigOption } from "./protocol.js";
 import { explainTurnError } from "./vibe.js";
@@ -10,9 +12,17 @@ export const VIBE_PROVIDER_ID = "vibe";
 export const VIBE_API_ID = "vibe-acp";
 export const VIBE_BASE_URL = "process://vibe-acp";
 
-export type VibeModel = Model<typeof VIBE_API_ID>;
+export type ThinkingLevelMap = Partial<Record<string, string | null>>;
 
-const ALL_PI_THINKING_LEVELS: readonly ModelThinkingLevel[] = [
+export interface VibeModel extends ProviderModelConfig {
+  api: string;
+  provider: string;
+  baseUrl: string;
+  thinkingLevels: readonly string[];
+  thinkingLevelMap?: ThinkingLevelMap;
+}
+
+const ALL_PI_THINKING_LEVELS: readonly string[] = [
   "off",
   "minimal",
   "low",
@@ -86,14 +96,19 @@ export function buildThinkingLevelMap(levels: readonly string[]): ThinkingLevelM
 
 export function modelFromDiscovery(info: DiscoveredVibeModel): VibeModel {
   const thinkingLevelMap = buildThinkingLevelMap(info.thinkingLevels);
+  const efforts = info.thinkingLevels.filter((level) =>
+    (THINKING_EFFORTS as readonly string[]).includes(level),
+  ) as Effort[];
   return {
     id: info.id,
     name: info.name,
     api: VIBE_API_ID,
     provider: VIBE_PROVIDER_ID,
     baseUrl: VIBE_BASE_URL,
-    reasoning: thinkingLevelMap !== undefined,
+    reasoning: efforts.length > 0,
+    ...(efforts.length > 0 ? { thinking: { mode: "effort" as const, efforts } } : {}),
     ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+    thinkingLevels: info.thinkingLevels,
     input: ["text"],
     // Billing belongs to Vibe's account/subscription rather than Pi's direct API meter.
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
