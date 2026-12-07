@@ -42,8 +42,8 @@ Two independent reasons, useful separately:
 ## Install
 
 ```bash
-omp plugin install ./pi-extensions/pi-vibe-acp # add to settings
-omp -e ./pi-extensions/pi-vibe-acp             # or try it for one invocation
+omp plugin install .                  # add to settings
+omp -e ./extensions/index.ts          # or try it for one invocation
 ```
 
 ## Use
