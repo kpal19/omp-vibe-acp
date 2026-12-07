@@ -54,6 +54,7 @@
     "@oh-my-pi/pi-coding-agent": "19.4.8",
     "@oh-my-pi/omptype": "19.4.8",
     "@types/node": "^22.20.4",
+    "typebox": "^1.4.7",
     "typescript": "^5.9.3"
   },
   "overrides": {

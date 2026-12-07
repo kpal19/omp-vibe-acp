@@ -1,8 +1,4 @@
 import type { Message } from "@oh-my-pi/pi-ai";
-import {
-  contentText,
-  getSystemMessageText,
-} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-transcript";
 
 export interface VibeSystemMessage {
   role: "system";
@@ -14,6 +10,40 @@ export interface VibeSystemMessage {
 }
 
 export type VibeMessage = Message | VibeSystemMessage;
+
+interface SystemMessageLike {
+  content?: unknown;
+  sections?: Record<string, string | null>;
+}
+
+/** Extract and join text from message content (upstream `text.ts`). */
+export function contentText(content: unknown, separator = "\n"): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (
+      typeof block === "object" &&
+      block !== null &&
+      "type" in block &&
+      block.type === "text" &&
+      "text" in block &&
+      typeof block.text === "string"
+    ) {
+      parts.push(block.text);
+    }
+  }
+  return parts.join(separator);
+}
+
+/** Render a system message as a complete prompt: its content followed by its sections. */
+export function getSystemMessageText(message: SystemMessageLike): string {
+  const parts = [contentText(message.content)];
+  for (const text of Object.values(message.sections ?? {})) {
+    if (text !== null) parts.push(text);
+  }
+  return parts.filter((part) => part.length > 0).join("\n\n");
+}
 
 /**
  * Pi prompt sections that describe a harness Vibe is not running in.

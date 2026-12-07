@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
-import { Type } from "@oh-my-pi/omptype/typebox";
+import type { TSchema } from "@oh-my-pi/pi-ai";
+import { Type } from "typebox";
 import {
   createVibeRuntime,
   VIBE_PROVIDER_ID,
@@ -163,7 +164,7 @@ export default function (pi: ExtensionAPI) {
       "Give vibe a self-contained prompt: it cannot see this conversation, and it edits the working tree itself. " +
       "Permission only governs requests sent to Pi, not actions Vibe approves itself. Approve is the default; use permission \"ask\" when the user wants a dialog per action pattern, and do not assume deny is a read-only sandbox. " +
       "Read vibe's token counts from its details, not as this session's usage; those tokens are billed to Vibe.",
-    parameters: vibeParameters,
+    parameters: vibeParameters as unknown as TSchema,
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const input = params as VibeParams;

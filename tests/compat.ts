@@ -8,11 +8,9 @@ import type {
 } from "@oh-my-pi/pi-ai";
 import { calculateContextTokens } from "@oh-my-pi/pi-agent-core/compaction/compaction";
 import type { ExtensionAPI, Theme } from "@oh-my-pi/pi-coding-agent";
-import {
-  getSupportedThinkingLevels as legacyGetSupportedThinkingLevels,
-  isRetryableAssistantError,
-} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-ai-shim";
+import { getSupportedThinkingLevels as legacyGetSupportedThinkingLevels } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-ai-shim";
 import type { VibeModel } from "../extensions/lib/provider-models.js";
+import { isRetryableAssistantError } from "../extensions/lib/retry.js";
 import type { VibeMessage, VibeSystemMessage } from "../extensions/lib/system-prompt.js";
 
 export type { AssistantMessage, AssistantMessageEvent, Model, ToolCall, ToolResultMessage };
